@@ -3,3 +3,12 @@
 __pycache__/
 *.py[cod]
 *.log
+
+# Credenciales y exportaciones privadas de PostgreSQL
+.env.*
+!.env.example
+*.dump
+*.backup
+backups/
+*.pem
+*.key

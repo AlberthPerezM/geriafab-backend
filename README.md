@@ -219,3 +219,48 @@ Esta seccion resume problemas esperados del asistente de voz, autenticacion, per
 - `GET /api/profile`: devuelve los datos del adulto mayor del usuario autenticado.
 - `POST /api/profile`: guarda los datos del adulto mayor.
 - `POST /api/gemini`: recibe `{ "prompt": "...", "profile": { ... } }`. Si llega un token, tambien puede cargar el perfil desde PostgreSQL y usarlo como contexto privado para GeriaBot.
+
+
+## Migracion de Render PostgreSQL a Aiven
+
+El backend puede permanecer en Render; solo cambia PostgreSQL. El frontend
+sigue usando la misma URL del backend. Los commits en GitHub activan el
+redeploy cuando el servicio de Render tiene auto-deploy habilitado.
+
+1. Crear PostgreSQL en Aiven y esperar a que este RUNNING. Confirmar region y plan.
+2. Descargar la CA desde la consola Aiven. Guardarla como archivo secreto en
+   Render, por ejemplo `/etc/secrets/aiven-ca.pem`.
+3. Conservar la URI externa de Render como `SOURCE_DATABASE_URL` y la URI de
+   Aiven como `TARGET_DATABASE_URL` en el entorno de la terminal. No escribir
+   credenciales en archivos versionados ni incluirlas en comandos compartidos.
+4. Detener temporalmente las escrituras (registro, perfiles, sesiones e historial)
+   antes de exportar y mantenerlas detenidas hasta finalizar el cambio.
+5. Exportar y restaurar en una base Aiven vacia, sin inicializar antes el backend:
+
+```powershell
+# Configurar PGSSLROOTCERT con la ruta local de la CA para restaurar en Aiven.
+# La URI de destino debe incluir sslmode=verify-full.
+pg_dump --dbname=$env:SOURCE_DATABASE_URL --format=custom --no-owner --no-acl --file=geriafab.dump
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la exportacion; no continuar' }
+pg_restore --dbname=$env:TARGET_DATABASE_URL --no-owner --no-acl --exit-on-error --single-transaction geriafab.dump
+if ($LASTEXITCODE -ne 0) { throw 'Fallo la restauracion; no cambiar DATABASE_URL' }
+```
+
+`--single-transaction` revierte la restauracion completa si falla. No usar
+`--clean` sobre una base con datos. El dump conserva tablas, indices,
+restricciones, registros y secuencias; debe mantenerse fuera de GitHub.
+
+6. Comparar tablas y cantidades de registros entre origen y destino; revisar
+   tambien secuencias y relaciones. Mantener el origen como respaldo.
+7. En Render, actualizar `DATABASE_URL` con la URI de Aiven y configurar
+   `DATABASE_SSLMODE=verify-full` y `DATABASE_SSLROOTCERT=/etc/secrets/aiven-ca.pem`.
+   La misma configuracion se usa para el pool, conexiones directas y diagnostico.
+   Para hosts Aiven, `verify-full` se aplica por defecto y requiere una CA valida.
+8. Ejecutar `python test_database.py` contra Aiven, comprobar TLS activo y todas
+   las tablas, y verificar `/api/health`, login y lectura/guardado de perfiles.
+9. Reanudar las escrituras. No eliminar Render PostgreSQL hasta validar la
+   migracion. Si se vuelve al origen despues de recibir escrituras en Aiven,
+   reconciliar primero los cambios para evitar perdida de datos.
+
+El archivo `database/schema.sql` documenta el esquema; ejecutarlo en una base
+vacia crea tablas pero no copia los registros existentes.

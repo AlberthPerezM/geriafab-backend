@@ -3,6 +3,7 @@ import sys
 
 from dotenv import load_dotenv
 import psycopg
+from database_connection import connection_kwargs
 
 
 EXPECTED_TABLES = {
@@ -28,10 +29,13 @@ def main() -> int:
         return 1
 
     try:
-        with psycopg.connect(database_url, connect_timeout=5) as conn:
+        with psycopg.connect(database_url, **connection_kwargs(database_url)) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 ping = cur.fetchone()[0]
+                cur.execute("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+                ssl_row = cur.fetchone()
+                ssl_active = bool(ssl_row and ssl_row[0])
 
                 cur.execute("SELECT current_database(), current_user")
                 database_name, database_user = cur.fetchone()
@@ -50,6 +54,7 @@ def main() -> int:
 
         print("OK: conexion a PostgreSQL funcionando")
         print(f"SELECT 1: {ping}")
+        print(f"TLS activo: {ssl_active}")
         print(f"Base de datos: {database_name}")
         print(f"Usuario: {database_user}")
         print(f"Tablas encontradas: {', '.join(sorted(found_tables)) or 'ninguna'}")

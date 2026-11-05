@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - el pool es opcional
     ConnectionPool = None  # type: ignore[assignment,misc]
 
 from config import settings
+from database_connection import connection_kwargs
 
 # Historial en memoria (fallback si la base de datos no esta disponible), llaveado
 # por perfil. La clave None corresponde al modo anonimo/demo sin perfil.
@@ -230,6 +231,7 @@ def init_db_pool() -> None:
     try:
         db_pool = ConnectionPool(
             settings.database_url,
+            kwargs=connection_kwargs(settings.database_url),
             min_size=1,
             max_size=int(os.getenv("DB_POOL_MAX_SIZE", "10")),
             timeout=float(os.getenv("DB_POOL_TIMEOUT", "10")),
@@ -251,7 +253,7 @@ def get_db_connection():
         return db_pool.connection()
     if not settings.database_url:
         return None
-    return psycopg.connect(settings.database_url)
+    return psycopg.connect(settings.database_url, **connection_kwargs(settings.database_url))
 
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
