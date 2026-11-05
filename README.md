@@ -221,7 +221,7 @@ Esta seccion resume problemas esperados del asistente de voz, autenticacion, per
 - `POST /api/gemini`: recibe `{ "prompt": "...", "profile": { ... } }`. Si llega un token, tambien puede cargar el perfil desde PostgreSQL y usarlo como contexto privado para GeriaBot.
 
 
-## Migracion de Render PostgreSQL a Aiven
+## Migracion de PostgreSQL local o Render a Aiven
 
 El backend puede permanecer en Render; solo cambia PostgreSQL. El frontend
 sigue usando la misma URL del backend. Los commits en GitHub activan el
@@ -264,3 +264,24 @@ restricciones, registros y secuencias; debe mantenerse fuera de GitHub.
 
 El archivo `database/schema.sql` documenta el esquema; ejecutarlo en una base
 vacia crea tablas pero no copia los registros existentes.
+
+
+### Configuracion aplicada para Aiven
+
+La base de origen de esta instalacion es PostgreSQL local (`geriafab_bd`).
+El destino es `defaultdb` en el servicio `geriafab-db`, plan gratuito,
+region DigitalOcean Nueva York (`do-nyc`). El backend permanece en Render.
+
+Render puede recibir la CA mediante la variable privada `DATABASE_CA_CERT`
+con el PEM completo. El backend valida su formato y genera un archivo temporal
+para libpq. Usar `DATABASE_SSLMODE=verify-full`, `DB_POOL_MAX_SIZE=5` y dejar
+`DATABASE_SSLROOTCERT` vacio cuando se use esta alternativa. No subir el PEM,
+credenciales, respaldos o informes con datos privados a GitHub.
+
+En Windows, algunos binarios libpq rechazan certificados con direcciones IPv6
+con el error `certificate contains IP address with invalid length 16`.
+La migracion se puede ejecutar con un cliente que use un `SSLContext` de Python
+que verifique CA y hostname; no desactivar TLS para evitar ese error.
+El backend de produccion usa libpq sobre Linux. La copia PostgreSQL local se
+conserva como respaldo; cambiar sus variables solo si el cliente local admite
+la verificacion completa del certificado de Aiven.
