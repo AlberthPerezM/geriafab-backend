@@ -1423,9 +1423,9 @@ async def register(payload: AuthRegister):
     password = payload.password
 
     if not name or not email or not password:
-        raise HTTPException(status_code=400, detail="Completa nombre, correo y contrasena")
+        raise HTTPException(status_code=400, detail="Completa nombre, correo y contraseña")
     if len(password) < 6:
-        raise HTTPException(status_code=400, detail="La contrasena debe tener al menos 6 caracteres")
+        raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres")
 
     user = create_user(name, email, password)
     token = create_session(user["id"])
@@ -1437,11 +1437,11 @@ async def login(payload: AuthLogin):
     password = payload.password
 
     if not email or not password:
-        raise HTTPException(status_code=400, detail="Ingresa correo y contrasena")
+        raise HTTPException(status_code=400, detail="Ingresa correo y contraseña")
 
     user = get_user_by_email(email)
     if not user or not verify_password(password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Correo o contrasena incorrectos")
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos")
 
     token = create_session(user["id"])
     return {
@@ -1518,7 +1518,7 @@ async def delete_profile(
     user = require_user(authorization)
     stored_user = get_user_by_email(user["email"])
     if not stored_user or not verify_password(payload.password, stored_user["password_hash"]):
-        raise HTTPException(status_code=403, detail="Contrasena incorrecta")
+        raise HTTPException(status_code=403, detail="Contraseña incorrecta")
     delete_profile_for_user(user["id"], profile_id)
     return {"ok": True}
 
