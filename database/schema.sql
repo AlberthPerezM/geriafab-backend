@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS ficha_preferencias (
     adulto_mayor_id BIGINT NOT NULL UNIQUE REFERENCES adultos_mayores(id) ON DELETE CASCADE,
     color_agrado VARCHAR(120) NOT NULL DEFAULT '',
     tema_gusto VARCHAR(180) NOT NULL DEFAULT '',
+    gusto_musical VARCHAR(180) NOT NULL DEFAULT '',
     actividades_diarias TEXT NOT NULL DEFAULT '',
     actividades_semanales TEXT NOT NULL DEFAULT '',
     detonantes_felicidad TEXT NOT NULL DEFAULT '',

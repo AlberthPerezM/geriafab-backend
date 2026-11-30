@@ -133,6 +133,7 @@ def build_profile_context(profile: "SeniorProfile") -> str:
         ("Horario habitual", format_routine(profile)),
         ("Color de agrado", profile.favoriteColor),
         ("Tema de gusto particular", profile.favoriteTheme),
+        ("Gustos musicales", profile.musicPreference),
         ("Actividades diarias", profile.dailyActivities),
         ("Actividades semanales", profile.weeklyActivities),
         ("Cosas que dan felicidad", profile.happinessTriggers),
@@ -419,6 +420,7 @@ def init_database() -> None:
                         adulto_mayor_id BIGINT NOT NULL UNIQUE REFERENCES adultos_mayores(id) ON DELETE CASCADE,
                         color_agrado VARCHAR(120) NOT NULL DEFAULT '',
                         tema_gusto VARCHAR(180) NOT NULL DEFAULT '',
+                        gusto_musical VARCHAR(180) NOT NULL DEFAULT '',
                         actividades_diarias TEXT NOT NULL DEFAULT '',
                         actividades_semanales TEXT NOT NULL DEFAULT '',
                         detonantes_felicidad TEXT NOT NULL DEFAULT '',
@@ -427,6 +429,10 @@ def init_database() -> None:
                         detonantes_molestia TEXT NOT NULL DEFAULT ''
                     )
                     """
+                )
+                cur.execute(
+                    "ALTER TABLE ficha_preferencias ADD COLUMN IF NOT EXISTS "
+                    "gusto_musical VARCHAR(180) NOT NULL DEFAULT ''"
                 )
                 cur.execute(
                     """
@@ -777,6 +783,7 @@ class SeniorProfile(BaseModel):
     mainRoom: str = ""
     favoriteColor: str = ""
     favoriteTheme: str = ""
+    musicPreference: str = ""
     dailyActivities: str = ""
     weeklyActivities: str = ""
     happinessTriggers: str = ""
@@ -1059,9 +1066,9 @@ def _write_profile_sections(cur, adulto_mayor_id: int, profile: SeniorProfile) -
         """
         INSERT INTO ficha_preferencias (
             adulto_mayor_id, color_agrado, tema_gusto, actividades_diarias, actividades_semanales,
-            detonantes_felicidad, detonantes_relajacion, detonantes_tristeza, detonantes_molestia
+            detonantes_felicidad, detonantes_relajacion, detonantes_tristeza, detonantes_molestia, gusto_musical
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (adulto_mayor_id) DO UPDATE SET
             color_agrado = EXCLUDED.color_agrado,
             tema_gusto = EXCLUDED.tema_gusto,
@@ -1070,7 +1077,8 @@ def _write_profile_sections(cur, adulto_mayor_id: int, profile: SeniorProfile) -
             detonantes_felicidad = EXCLUDED.detonantes_felicidad,
             detonantes_relajacion = EXCLUDED.detonantes_relajacion,
             detonantes_tristeza = EXCLUDED.detonantes_tristeza,
-            detonantes_molestia = EXCLUDED.detonantes_molestia
+            detonantes_molestia = EXCLUDED.detonantes_molestia,
+            gusto_musical = EXCLUDED.gusto_musical
         """,
         (
             adulto_mayor_id,
@@ -1082,6 +1090,7 @@ def _write_profile_sections(cur, adulto_mayor_id: int, profile: SeniorProfile) -
             clean_text(profile.relaxationTriggers),
             clean_text(profile.sadnessTriggers),
             clean_text(profile.annoyanceTriggers),
+            clean_text(profile.musicPreference)[:180],
         ),
     )
     cur.execute(
@@ -1237,12 +1246,12 @@ def load_profile(adulto_mayor_id: int) -> Optional[SeniorProfile]:
             cur.execute(
                 """
                 SELECT color_agrado, tema_gusto, actividades_diarias, actividades_semanales,
-                       detonantes_felicidad, detonantes_relajacion, detonantes_tristeza, detonantes_molestia
+                       detonantes_felicidad, detonantes_relajacion, detonantes_tristeza, detonantes_molestia, gusto_musical
                 FROM ficha_preferencias WHERE adulto_mayor_id = %s
                 """,
                 (adulto_mayor_id,),
             )
-            preferencias = cur.fetchone() or ("", "", "", "", "", "", "", "")
+            preferencias = cur.fetchone() or ("", "", "", "", "", "", "", "", "")
             cur.execute(
                 "SELECT notas_cuidador, notas_adulto_mayor FROM ficha_notas WHERE adulto_mayor_id = %s",
                 (adulto_mayor_id,),
@@ -1298,6 +1307,7 @@ def load_profile(adulto_mayor_id: int) -> Optional[SeniorProfile]:
         relaxationTriggers=preferencias[5],
         sadnessTriggers=preferencias[6],
         annoyanceTriggers=preferencias[7],
+        musicPreference=preferencias[8],
         caregiverNotes=notas[0],
         seniorNotes=notas[1],
         medications=medications,
@@ -1374,7 +1384,7 @@ async def health():
     }
 
 @app.get("/api/youtube/search")
-async def search_youtube(q: str):
+async def search_youtube(q: str, recommend: bool = False):
     query = q.strip()
     if not query:
         raise HTTPException(status_code=400, detail="Escribe una busqueda")
@@ -1383,14 +1393,20 @@ async def search_youtube(q: str):
     if not settings.youtube_api_key:
         raise HTTPException(status_code=503, detail="YOUTUBE_API_KEY no esta configurado en el backend")
 
+    if re.fullmatch(r"drag[oó]n\s*ball(?:\s+(?:z|gt|super|daima|kai|z kai))?", query, re.IGNORECASE):
+        query = f"{query} opening"
+
     try:
         response = await get_from_youtube({
             "part": "snippet",
             "q": query,
             "type": "video",
+            "videoCategoryId": "10",
+            "videoEmbeddable": "true",
             "key": settings.youtube_api_key,
             "maxResults": 8,
             "relevanceLanguage": "es",
+            **({"order": "viewCount", "safeSearch": "strict", "maxResults": 20} if recommend else {}),
         })
         response.raise_for_status()
         payload = response.json()
@@ -1406,13 +1422,24 @@ async def search_youtube(q: str):
         video_id = item.get("id", {}).get("videoId")
         snippet = item.get("snippet", {})
         thumbnails = snippet.get("thumbnails", {})
+        title = snippet.get("title", "")
+        if recommend:
+            description = snippet.get("description", "")
+            if re.search(r"\b(?:explicit|expl[ií]cit[oa]s?|uncensored|sin censura|parental advisory|nsfw)\b",
+                         f"{title} {description}", re.IGNORECASE):
+                continue
+            if re.search(r"\b(?:mix|megamix|playlist|recopilaci[oó]n|[aá]lbum completo|disco completo|compilation)\b",
+                         title, re.IGNORECASE):
+                continue
         if video_id:
             results.append({
                 "videoId": video_id,
-                "title": snippet.get("title", ""),
+                "title": title,
                 "channel": snippet.get("channelTitle", ""),
                 "thumbnail": thumbnails.get("medium", {}).get("url") or thumbnails.get("default", {}).get("url", ""),
             })
+            if recommend:
+                break
 
     return results
 
