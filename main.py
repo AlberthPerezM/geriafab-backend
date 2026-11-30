@@ -1405,7 +1405,9 @@ async def search_youtube(q: str, recommend: bool = False):
     if not settings.youtube_api_key:
         raise HTTPException(status_code=503, detail="YOUTUBE_API_KEY no esta configurado en el backend")
 
-    if re.fullmatch(r"drag[oó]n\s*ball(?:\s+(?:z|gt|super|daima|kai|z kai))?", query, re.IGNORECASE):
+    dragon_ball = r"drag[oó]n\s*ball(?:\s+(?:z kai|z|gt|super|daima|kai))?"
+    openings_only = bool(re.fullmatch(fr"{dragon_ball}(?:\s+opening)?", query, re.IGNORECASE))
+    if openings_only and not query.lower().endswith(" opening"):
         query = f"{query} opening"
 
     try:
@@ -1416,9 +1418,9 @@ async def search_youtube(q: str, recommend: bool = False):
             "videoCategoryId": "10",
             "videoEmbeddable": "true",
             "key": settings.youtube_api_key,
-            "maxResults": 8,
+            "maxResults": 20,
             "relevanceLanguage": "es",
-            **({"order": "viewCount", "safeSearch": "strict", "maxResults": 20} if recommend else {}),
+            **({"order": "viewCount", "safeSearch": "strict"} if recommend else {}),
         })
         response.raise_for_status()
         payload = response.json()
@@ -1434,7 +1436,14 @@ async def search_youtube(q: str, recommend: bool = False):
         video_id = item.get("id", {}).get("videoId")
         snippet = item.get("snippet", {})
         thumbnails = snippet.get("thumbnails", {})
-        title = snippet.get("title", "")
+        title = unescape(snippet.get("title", ""))
+        if re.search(r"\b(?:pel[ií]cula completa|full(?: length)? movie|saga .*completa|temporada\s*\d*\s*completa)\b", title, re.IGNORECASE):
+            continue
+        musical_title = re.search(r"\b(?:openings?|endings?|banda sonora|soundtrack|ost|cover|audio|lyrics|letra|tema musical)\b", title, re.IGNORECASE)
+        if openings_only and not musical_title:
+            continue
+        if not musical_title and re.search(r"\b(?:episodio|cap[ií]tulo|episode)\s*#?\d+\b", title, re.IGNORECASE):
+            continue
         if recommend:
             description = snippet.get("description", "")
             if re.search(r"\b(?:explicit|expl[ií]cit[oa]s?|uncensored|sin censura|parental advisory|nsfw)\b",
@@ -1446,12 +1455,12 @@ async def search_youtube(q: str, recommend: bool = False):
         if video_id:
             results.append({
                 "videoId": video_id,
-                "title": unescape(title),
+                "title": title,
                 "channel": unescape(snippet.get("channelTitle", "")),
                 "thumbnail": thumbnails.get("medium", {}).get("url") or thumbnails.get("default", {}).get("url", ""),
                 "duration": "En vivo" if snippet.get("liveBroadcastContent") == "live" else None,
             })
-            if recommend:
+            if recommend or len(results) == 8:
                 break
 
     recorded_videos = [result for result in results if result["duration"] is None]
