@@ -14,6 +14,7 @@ import time
 import uuid
 import psycopg
 import hashlib
+from html import unescape
 import hmac
 import secrets
 import ssl
@@ -739,13 +740,24 @@ async def post_to_gemini(url: str, payload: dict, headers: dict) -> httpx.Respon
 
     return await gemini_client.post(url, json=payload, headers=headers)
 
-async def get_from_youtube(params: dict) -> httpx.Response:
-    url = "https://www.googleapis.com/youtube/v3/search"
+async def get_from_youtube(params: dict, *, resource: str = "search", timeout: float = 20) -> httpx.Response:
+    url = f"https://www.googleapis.com/youtube/v3/{resource}"
     if gemini_client is None:
-        async with httpx.AsyncClient(timeout=20, verify=system_ssl_context) as client:
+        async with httpx.AsyncClient(timeout=timeout, verify=system_ssl_context) as client:
             return await client.get(url, params=params)
 
-    return await gemini_client.get(url, params=params, timeout=20)
+    return await gemini_client.get(url, params=params, timeout=timeout)
+
+
+def format_youtube_duration(duration: str) -> str | None:
+    match = re.fullmatch(r"P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration)
+    if match is None:
+        return None
+    days, hours, minutes, seconds = (int(value or 0) for value in match.groups())
+    hours, minutes = divmod((days * 24 + hours) * 60 + minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}" if minutes or seconds else None
 
 app.add_middleware(
     CORSMiddleware,
@@ -1434,12 +1446,32 @@ async def search_youtube(q: str, recommend: bool = False):
         if video_id:
             results.append({
                 "videoId": video_id,
-                "title": title,
-                "channel": snippet.get("channelTitle", ""),
+                "title": unescape(title),
+                "channel": unescape(snippet.get("channelTitle", "")),
                 "thumbnail": thumbnails.get("medium", {}).get("url") or thumbnails.get("default", {}).get("url", ""),
+                "duration": "En vivo" if snippet.get("liveBroadcastContent") == "live" else None,
             })
             if recommend:
                 break
+
+    recorded_videos = [result for result in results if result["duration"] is None]
+    if recorded_videos:
+        try:
+            details = await get_from_youtube({
+                "part": "contentDetails",
+                "id": ",".join(result["videoId"] for result in recorded_videos),
+                "fields": "items(id,contentDetails(duration))",
+                "key": settings.youtube_api_key,
+            }, resource="videos", timeout=4)
+            details.raise_for_status()
+            durations = {
+                item["id"]: format_youtube_duration(item.get("contentDetails", {}).get("duration", ""))
+                for item in details.json().get("items", [])
+            }
+            for result in recorded_videos:
+                result["duration"] = durations.get(result["videoId"])
+        except (httpx.HTTPError, ValueError):
+            logger.warning("No se pudieron obtener las duraciones de YouTube")
 
     return results
 
