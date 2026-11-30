@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from fastapi.middleware.cors import CORSMiddleware
 import os
 from typing import Optional
@@ -824,6 +824,12 @@ class AuthLogin(BaseModel):
     email: str
     password: str
 
+class AuthPasswordCheck(BaseModel):
+    currentPassword: SecretStr = SecretStr("")
+
+class AuthPasswordChange(AuthPasswordCheck):
+    newPassword: SecretStr = SecretStr("")
+
 class AuthGoogle(BaseModel):
     credential: str
 
@@ -1540,6 +1546,42 @@ async def google_login(payload: AuthGoogle):
 @app.get("/api/auth/me")
 async def me(authorization: Optional[str] = Header(None)):
     return {"user": require_user(authorization)}
+
+def require_current_password(authorization: Optional[str], password: str) -> dict:
+    session_user = require_user(authorization)
+    if session_user["provider"] != "email":
+        raise HTTPException(status_code=403, detail="Esta cuenta usa Google para iniciar sesión.")
+
+    user = get_user_by_email(session_user["email"])
+    if not password or not user or not verify_password(password, user["password_hash"]):
+        raise HTTPException(status_code=403, detail="La contraseña actual es incorrecta.")
+    return user
+
+@app.post("/api/auth/password/verify")
+def verify_account_password(payload: AuthPasswordCheck, authorization: Optional[str] = Header(None)):
+    require_current_password(authorization, payload.currentPassword.get_secret_value())
+    return {"ok": True}
+
+@app.put("/api/auth/password")
+def change_account_password(payload: AuthPasswordChange, authorization: Optional[str] = Header(None)):
+    current_password = payload.currentPassword.get_secret_value()
+    user = require_current_password(authorization, current_password)
+    new_password = payload.newPassword.get_secret_value()
+    if len(new_password) < 6:
+        raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres.")
+    if new_password == current_password:
+        raise HTTPException(status_code=400, detail="Elige una contraseña diferente a la actual.")
+
+    new_hash = hash_password(new_password)
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE usuarios SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                (new_hash, user["id"], user["password_hash"]),
+            )
+            if cur.rowcount != 1:
+                raise HTTPException(status_code=409, detail="La contraseña actual cambió. Vuelve a iniciar sesión.")
+    return {"ok": True}
 
 @app.post("/api/auth/logout")
 async def logout(authorization: Optional[str] = Header(None)):
